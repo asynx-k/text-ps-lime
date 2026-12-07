@@ -1,0 +1,209 @@
+from collections import defaultdict
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+# =========== GALOIS OPERATORS ====================
+
+def derive_objects(masks, attributes):
+    return set(
+        np.where(
+            masks[:, list(attributes)].all(axis=1)
+            )[0]
+        )
+
+
+def closure(masks, attributes):
+    objects = masks[:, list(attributes)].all(axis=1)
+    return set(np.where(masks[objects].all(axis=0))[0])
+
+
+# =========== CONCEPTS ====================
+
+def cbo(masks):
+    concepts = []
+    n_attributes = masks.shape[1]
+
+    def enumerate_concepts(intent, start):
+        concepts.append((frozenset(derive_objects(masks, intent)), frozenset(intent)))
+
+        for j in range(start, n_attributes):
+            if j in intent:
+                continue
+
+            candidate = closure(masks, intent | {j})
+
+            if any(k in candidate and k not in intent for k in range(j)):
+                continue
+
+            enumerate_concepts(candidate, j + 1)
+
+    enumerate_concepts(closure(masks, set()), 0)
+    return concepts
+
+
+# =========== LATTICE PLOT ====================
+
+def format_set(items):
+    items = sorted(items, key=str)
+
+    if not items:
+        return "<EMPTY SET>"
+
+    return "{" + ", ".join(map(str, items)) + "}"
+
+
+def format_extent(extent, max_items=15):
+    extent = sorted(extent)
+
+    if not extent:
+        return "<EMPTY SET>"
+
+    if max_items is None:
+        return format_set(extent)
+
+    result = format_set(extent[:max_items])
+
+    if len(extent) > max_items:
+        result += ", ..."
+
+    return result
+
+
+def lattice_positions(intents):
+    levels = defaultdict(list)
+
+    for i, intent in enumerate(intents):
+        levels[len(intent)].append(i)
+
+    positions = {}
+
+    for row, (_, indices) in enumerate(sorted(levels.items())):
+        for column, i in enumerate(indices):
+            positions[i] = (column - (len(indices) - 1) / 2, -row)
+
+    return positions
+
+
+def covering_edges(intents):
+    edges = []
+
+    for i, upper in enumerate(intents):
+        for j, lower in enumerate(intents):
+            if upper < lower and not any(upper < middle < lower for middle in intents):
+                edges.append((i, j))
+
+    return edges
+
+
+def plot_concept_lattice(concepts, words, display_mode="words", max_extent_items=15, figsize=(19, 10)):
+    intents = [intent for _, intent in concepts]
+    positions = lattice_positions(intents)
+
+    fig, ax = plt.subplots(figsize=figsize)
+
+    for i, j in covering_edges(intents):
+        (x1, y1), (x2, y2) = positions[i], positions[j]
+        ax.plot([x1, x2], [y1, y2], color="gray", linewidth=1.2, zorder=1)
+
+    for i, (extent, intent) in enumerate(concepts):
+        intent_label = format_set([words[j] for j in intent]) if display_mode == "words" else format_set(intent)
+        label = f"Intent: {intent_label}\nExtent: {format_extent(extent, max_extent_items)}"
+
+        ax.text(*positions[i], label, ha="center", va="center", fontsize=9, zorder=2,
+                bbox=dict(boxstyle="round,pad=0.4", facecolor="lightblue", edgecolor="0.3"))
+
+    ax.margins(x=0.15, y=0.15)
+    ax.set_title("Concept Lattice")
+    ax.axis("off")
+
+    plt.tight_layout()
+    plt.show()
+
+
+# =========== CONCEPT SCORES ====================
+
+def score_concepts(concepts, words, pseudo_labels):
+    rows = {}
+
+    for concept_id, (extent, intent) in enumerate(concepts):
+        if not extent:
+            continue
+
+        extent = sorted(extent)
+        labels = pseudo_labels[extent]
+
+        predicted_class = int(np.bincount(labels, minlength=2).argmax())
+        in_class = labels == predicted_class
+        class_support = int(in_class.sum())
+
+        rows[concept_id] = {
+            "intent": intent,
+            "words": [words[j] for j in sorted(intent)],
+            "support": len(extent),
+            "predicted_class": predicted_class,
+            "class_support": class_support,
+            "purity": class_support / len(extent),
+        }
+
+    return pd.DataFrame.from_dict(rows, orient="index")
+
+
+# =========== HYPOTHESES ====================
+
+def find_minimal_hypotheses(hypotheses):
+    minimal = []
+
+    for predicted_class in [0, 1]:
+        class_intents = hypotheses.intent[hypotheses.predicted_class == predicted_class]
+
+        for concept_id, intent in class_intents.items():
+            has_smaller = False
+
+            for other in class_intents:
+                if other < intent:
+                    has_smaller = True
+                    break
+
+            if not has_smaller:
+                minimal.append(concept_id)
+
+    return hypotheses.loc[minimal]
+
+
+# =========== FCA CLASSIFICATION ====================
+
+UNDETERMINED = -1
+CONTRADICTORY = -2
+
+
+def fca_predict(masks, hypotheses):
+    predictions = np.full(len(masks), UNDETERMINED, dtype=int)
+
+    for i, mask in enumerate(masks):
+        matched_classes = set()
+
+        for intent, predicted_class in zip(hypotheses.intent, hypotheses.predicted_class):
+            if mask[sorted(intent)].all():
+                matched_classes.add(predicted_class)
+
+        if len(matched_classes) == 1:
+            predictions[i] = matched_classes.pop()
+        elif len(matched_classes) == 2:
+            predictions[i] = CONTRADICTORY
+
+    return predictions
+
+
+def coverage_stats(fca_pred, pseudo_labels):
+    covered = fca_pred >= 0
+
+    return {
+        "coverage": np.mean(covered),
+        "undetermined": np.mean(fca_pred == UNDETERMINED),
+        "contradictory": np.mean(fca_pred == CONTRADICTORY),
+        "positive_coverage": np.mean(covered[pseudo_labels == 1]) if np.any(pseudo_labels == 1) else 0,
+        "negative_coverage": np.mean(covered[pseudo_labels == 0]) if np.any(pseudo_labels == 0) else 0,
+        "covered_fidelity": np.mean(pseudo_labels[covered] == fca_pred[covered]) if np.any(covered) else np.nan,
+    }
