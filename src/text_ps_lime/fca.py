@@ -97,11 +97,24 @@ def covering_edges(intents):
     return edges
 
 
-def plot_concept_lattice(concepts, words, display_mode="words", max_extent_items=15, figsize=(19, 10)):
+CLASS_COLORS = {
+    "pure negative": "salmon",
+    "α-weak negative": "#f8cfc6",
+    "pure positive": "lightgreen",
+    "α-weak positive": "#d3f2d3",
+    "mixed": "lightgrey",
+    "no copies": "white",
+}
+
+
+def plot_concept_lattice(concepts, words, display_mode="words", max_extent_items=15, figsize=(19, 10),
+                         pseudo_labels=None, alpha=1.0, hypotheses=None, title="Concept Lattice"):
     intents = [intent for _, intent in concepts]
     positions = lattice_positions(intents)
+    hypothesis_intents = set() if hypotheses is None else set(hypotheses.intent)
 
     fig, ax = plt.subplots(figsize=figsize)
+    used_classes = set()
 
     for i, j in covering_edges(intents):
         (x1, y1), (x2, y2) = positions[i], positions[j]
@@ -109,13 +122,51 @@ def plot_concept_lattice(concepts, words, display_mode="words", max_extent_items
 
     for i, (extent, intent) in enumerate(concepts):
         intent_label = format_set([words[j] for j in intent]) if display_mode == "words" else format_set(intent)
-        label = f"Intent: {intent_label}\nExtent: {format_extent(extent, max_extent_items)}"
 
+        if pseudo_labels is None:
+            label = f"Intent: {intent_label}\nExtent: {format_extent(extent, max_extent_items)}"
+            color = "lightblue"
+        else:
+            negative, positive = np.bincount(pseudo_labels[sorted(extent)], minlength=2)
+            total = negative + positive
+            label = f"{intent_label}\nneg {negative} / pos {positive}"
+
+            if total == 0:
+                box_class = "no copies"
+            elif positive == 0:
+                box_class = "pure negative"
+            elif negative == 0:
+                box_class = "pure positive"
+            elif alpha < 1 and negative / total >= alpha:
+                box_class = "α-weak negative"
+            elif alpha < 1 and positive / total >= alpha:
+                box_class = "α-weak positive"
+            else:
+                box_class = "mixed"
+
+            color = CLASS_COLORS[box_class]
+            used_classes.add(box_class)
+
+        is_hypothesis = intent in hypothesis_intents
         ax.text(*positions[i], label, ha="center", va="center", fontsize=9, zorder=2,
-                bbox=dict(boxstyle="round,pad=0.4", facecolor="lightblue", edgecolor="0.3"))
+                bbox=dict(boxstyle="round,pad=0.4", facecolor=color,
+                          edgecolor="black" if is_hypothesis else "0.3", linewidth=2.5 if is_hypothesis else 1))
+
+    handles, names = [], []
+    for box_class, color in CLASS_COLORS.items():
+        if box_class in used_classes:
+            handles.append(plt.Rectangle((0, 0), 1, 1, facecolor=color, edgecolor="0.3"))
+            names.append(box_class)
+
+    if hypothesis_intents:
+        handles.append(plt.Rectangle((0, 0), 1, 1, facecolor="white", edgecolor="black", linewidth=2.5))
+        names.append("minimal hypothesis")
+
+    if handles:
+        ax.legend(handles, names, loc="lower right")
 
     ax.margins(x=0.15, y=0.15)
-    ax.set_title("Concept Lattice")
+    ax.set_title(title)
     ax.axis("off")
 
     plt.tight_layout()
