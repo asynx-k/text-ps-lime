@@ -187,3 +187,21 @@ def perturb_mlm(x, candidates, n=N_SAMPLES, mode="uniform", p=BERNOULLI_P, seed=
         records.append(make_record(x, text, kept, strategy, distance, replacements))
 
     return pd.DataFrame(records)
+
+
+# =========== NEIGHBOURHOOD STRATEGIES ====================
+
+STRATEGIES = ["uniform deletion", "bernoulli deletion", "uniform mlm", "bernoulli mlm"]
+
+
+def make_neighbourhood(x, strategy, candidates=None, seed=SEED):
+    if strategy == "uniform deletion":
+        return perturb_deletion(x, mode="uniform", seed=seed)
+    if strategy == "bernoulli deletion":
+        return perturb_deletion(x, mode="bernoulli", seed=seed)
+    if strategy == "uniform mlm":
+        return perturb_mlm(x, candidates, mode="uniform", seed=seed)
+    if strategy == "bernoulli mlm":
+        return perturb_mlm(x, candidates, mode="bernoulli", seed=seed)
+
+    raise ValueError(f"unknown strategy: {strategy}")

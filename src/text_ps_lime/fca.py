@@ -72,10 +72,17 @@ def format_extent(extent, max_items=15):
 
 
 def lattice_positions(intents):
+    order = sorted(range(len(intents)), key=lambda i: len(intents[i]))
+    row_of = {}
+
+    for i in order:
+        rows_above = [row_of[j] for j in row_of if intents[j] < intents[i]]
+        row_of[i] = max(rows_above) + 1 if rows_above else 0
+
     levels = defaultdict(list)
 
-    for i, intent in enumerate(intents):
-        levels[len(intent)].append(i)
+    for i in order:
+        levels[row_of[i]].append(i)
 
     positions = {}
 
@@ -108,10 +115,14 @@ CLASS_COLORS = {
 
 
 def plot_concept_lattice(concepts, words, display_mode="words", max_extent_items=15, figsize=(19, 10),
-                         pseudo_labels=None, alpha=1.0, hypotheses=None, title="Concept Lattice"):
+                         pseudo_labels=None, alpha=1.0, hypotheses=None, counterfactuals=None, title="Concept Lattice"):
     intents = [intent for _, intent in concepts]
     positions = lattice_positions(intents)
     hypothesis_intents = set() if hypotheses is None else set(hypotheses.intent)
+
+    counterfactual_intents = set()
+    for deleted in counterfactuals or []:
+        counterfactual_intents.add(frozenset(j for j, word in enumerate(words) if word not in deleted))
 
     fig, ax = plt.subplots(figsize=figsize)
     used_classes = set()
@@ -147,10 +158,15 @@ def plot_concept_lattice(concepts, words, display_mode="words", max_extent_items
             color = CLASS_COLORS[box_class]
             used_classes.add(box_class)
 
-        is_hypothesis = intent in hypothesis_intents
+        if intent in hypothesis_intents:
+            edgecolor, linewidth = "black", 2.5
+        elif intent in counterfactual_intents:
+            edgecolor, linewidth = "royalblue", 2.5
+        else:
+            edgecolor, linewidth = "0.3", 1
+
         ax.text(*positions[i], label, ha="center", va="center", fontsize=9, zorder=2,
-                bbox=dict(boxstyle="round,pad=0.4", facecolor=color,
-                          edgecolor="black" if is_hypothesis else "0.3", linewidth=2.5 if is_hypothesis else 1))
+                bbox=dict(boxstyle="round,pad=0.4", facecolor=color, edgecolor=edgecolor, linewidth=linewidth))
 
     handles, names = [], []
     for box_class, color in CLASS_COLORS.items():
@@ -161,6 +177,10 @@ def plot_concept_lattice(concepts, words, display_mode="words", max_extent_items
     if hypothesis_intents:
         handles.append(plt.Rectangle((0, 0), 1, 1, facecolor="white", edgecolor="black", linewidth=2.5))
         names.append("minimal hypothesis")
+
+    if counterfactual_intents & set(intents):
+        handles.append(plt.Rectangle((0, 0), 1, 1, facecolor="white", edgecolor="royalblue", linewidth=2.5))
+        names.append("left after a counterfactual deletion")
 
     if handles:
         ax.legend(handles, names, loc="lower right")
