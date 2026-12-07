@@ -178,7 +178,7 @@ def perturb_mlm(x, candidates, n=N_SAMPLES, mode="uniform", p=BERNOULLI_P, seed=
         kept = set(x.attrs) - changed
 
         replacements = {}
-        for attr in changed:
+        for attr in [attr for attr in attrs if attr in changed]:
             options = candidates[attr]
             replacements[attr] = options[int(rng.integers(len(options)))]
 

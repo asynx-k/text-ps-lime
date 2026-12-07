@@ -124,7 +124,7 @@ def plot_concept_lattice(concepts, words, display_mode="words", max_extent_items
 
 # =========== CONCEPT SCORES ====================
 
-def score_concepts(concepts, words, pseudo_labels):
+def score_concepts(concepts, words, pseudo_labels, weights=None):
     rows = {}
 
     for concept_id, (extent, intent) in enumerate(concepts):
@@ -138,7 +138,7 @@ def score_concepts(concepts, words, pseudo_labels):
         in_class = labels == predicted_class
         class_support = int(in_class.sum())
 
-        rows[concept_id] = {
+        row = {
             "intent": intent,
             "words": [words[j] for j in sorted(intent)],
             "support": len(extent),
@@ -146,6 +146,13 @@ def score_concepts(concepts, words, pseudo_labels):
             "class_support": class_support,
             "purity": class_support / len(extent),
         }
+
+        if weights is not None:
+            object_weights = weights[extent]
+            row["weighted_support"] = object_weights[in_class].sum()
+            row["weighted_purity"] = object_weights[in_class].sum() / object_weights.sum()
+
+        rows[concept_id] = row
 
     return pd.DataFrame.from_dict(rows, orient="index")
 
@@ -196,14 +203,22 @@ def fca_predict(masks, hypotheses):
     return predictions
 
 
-def coverage_stats(fca_pred, pseudo_labels):
-    covered = fca_pred >= 0
+def coverage_stats(pred, pseudo_labels, weights=None):
+    covered = pred >= 0
 
-    return {
+    stats = {
         "coverage": np.mean(covered),
-        "undetermined": np.mean(fca_pred == UNDETERMINED),
-        "contradictory": np.mean(fca_pred == CONTRADICTORY),
+        "undetermined": np.mean(pred == UNDETERMINED),
+        "contradictory": np.mean(pred == CONTRADICTORY),
         "positive_coverage": np.mean(covered[pseudo_labels == 1]) if np.any(pseudo_labels == 1) else 0,
         "negative_coverage": np.mean(covered[pseudo_labels == 0]) if np.any(pseudo_labels == 0) else 0,
-        "covered_fidelity": np.mean(pseudo_labels[covered] == fca_pred[covered]) if np.any(covered) else np.nan,
+        "covered_fidelity": np.mean(pseudo_labels[covered] == pred[covered]) if np.any(covered) else np.nan,
     }
+
+    if weights is not None:
+        stats["weighted_coverage"] = weights[covered].sum() / weights.sum()
+        stats["covered_weighted_fidelity"] = (
+            np.average(pseudo_labels[covered] == pred[covered], weights=weights[covered]) if np.any(covered) else np.nan
+        )
+
+    return stats
